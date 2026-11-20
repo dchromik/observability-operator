@@ -27,8 +27,12 @@ type CompatibilityEntry struct {
 	// Maximal OpenShift version supporting this plugin (exclusive).
 	MaxClusterVersion string
 	ImageKey          string
-	SupportLevel      SupportLevel
-	Features          []string
+	// SharedDeployment routes this signal through the aggregated frontend.
+	// It is explicit rather than inferred from ImageKey: Monitoring used the
+	// ui-monitoring image before shared-deployment support existed.
+	SharedDeployment bool
+	SupportLevel     SupportLevel
+	Features         []string
 }
 
 type ListFunction func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error
@@ -63,6 +67,7 @@ var compatibilityMatrix = []CompatibilityEntry{
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
 		ImageKey:          "ui-monitoring",
+		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		// feature flags for monitoring are dynamically injected
 		// based on the cluster version and and UIPlugin CR configurations

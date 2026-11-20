@@ -144,17 +144,22 @@ func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 
 	ctrlBuilder := ctrl.NewControllerManagedBy(mgr).
 		For(&uiv1alpha1.UIPlugin{}).
-		Owns(&appsv1.Deployment{}, generationChanged).
-		Owns(&v1.Service{}, generationChanged).
-		Owns(&v1.ServiceAccount{}, generationChanged).
+		// Shared frontend resources have non-controller owners. Match every
+		// contributing CR, including for Deployment availability transitions.
+		Owns(&appsv1.Deployment{}, resourceVersionChanged, builder.MatchEveryOwner).
+		Owns(&v1.Service{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&v1.ServiceAccount{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&v1.ConfigMap{}, resourceVersionChanged, builder.MatchEveryOwner).
 		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged).
-		Owns(&rbacv1.Role{}, generationChanged).
-		Owns(&rbacv1.RoleBinding{}, generationChanged).
+		Owns(&rbacv1.Role{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.RoleBinding{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.ClusterRole{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.ClusterRoleBinding{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&persesv1alpha2.Perses{}, generationChanged).
 		Owns(&persesv1alpha2.PersesDashboard{}, generationChanged).
 		Owns(&persesv1alpha2.PersesDatasource{}, generationChanged).
 		Owns(&persesv1alpha2.PersesGlobalDatasource{}, generationChanged).
-		Owns(&osv1.ConsolePlugin{}, generationChanged)
+		Owns(&osv1.ConsolePlugin{}, generationChanged, builder.MatchEveryOwner)
 
 	return ctrlBuilder.Complete(rm)
 }
