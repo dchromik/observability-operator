@@ -1,0 +1,85 @@
+package uiplugin
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
+)
+
+type sharedPlan struct {
+	Signals []sharedSignal
+	Legacy  []*uiv1alpha1.UIPlugin
+	State   *sharedState
+	Errors  []error
+}
+
+// This is independent of the event's request key so deletion/not-found events
+// can recompute the complete contributor set. Activation still needs cutover.
+func (rm resourceManager) planSharedReconciliation(ctx context.Context) (*sharedPlan, error) {
+	plugins := &uiv1alpha1.UIPluginList{}
+	if err := rm.k8sClient.List(ctx, plugins); err != nil {
+		return nil, fmt.Errorf("list UIPlugins for shared reconciliation: %w", err)
+	}
+	slices.SortFunc(plugins.Items, func(a, b uiv1alpha1.UIPlugin) int { return cmp.Compare(a.Name, b.Name) })
+	plan := &sharedPlan{}
+	for i := range plugins.Items {
+		plugin := &plugins.Items[i]
+		if !plugin.DeletionTimestamp.IsZero() {
+			continue
+		}
+		entry, err := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
+		if !entry.SharedDeployment && !(err != nil && sharedTypeConfigured(plugin.Spec.Type)) {
+			plan.Legacy = append(plan.Legacy, plugin)
+			continue
+		}
+		signal := sharedSignal{Plugin: plugin}
+		if err == nil {
+			signal.Info, err = rm.sharedPluginInfo(ctx, plugin, entry)
+		}
+		plan.Signals = append(plan.Signals, signal)
+		if err != nil {
+			plan.Errors = append(plan.Errors, fmt.Errorf("UIPlugin %s: %w", plugin.Name, err))
+		}
+	}
+	if len(plan.Errors) != 0 {
+		return plan, nil
+	}
+	plan.State, plan.Errors = renderSharedState(plan.Signals, rm.pluginConf.ResourcesNamespace, rm.pluginConf.Images["ui-monitoring"])
+	return plan, nil
+}
+
+func (rm resourceManager) sharedPluginInfo(ctx context.Context, plugin *uiv1alpha1.UIPlugin, entry CompatibilityEntry) (*UIPluginInfo, error) {
+	info, err := PluginInfoBuilder(ctx, rm.k8sClient, rm.k8sDynamicClient, plugin, rm.pluginConf, entry, rm.logger)
+	// Legacy builders report disabled Monitoring as an error, but it is a
+	// valid withdrawal rather than an invalid shared contribution.
+	if info != nil && info.AreMonitoringFeatsDisabled {
+		return info, nil
+	}
+	return info, err
+}
+
+// Failed compatibility lookup must not make a shared CR look absent and permit
+// cleanup. Legacy compatibility errors remain with the legacy reconciliation.
+func sharedTypeConfigured(pluginType uiv1alpha1.UIPluginType) bool {
+	return slices.ContainsFunc(compatibilityMatrix, func(entry CompatibilityEntry) bool {
+		return entry.PluginType == pluginType && entry.SharedDeployment
+	})
+}
+
+func (plan sharedPlan) errorFor(name string) error {
+	var applicable []error
+	for _, err := range plan.Errors {
+		var conflict placementConflict
+		if errors.As(err, &conflict) && !slices.ContainsFunc(conflict.Contributors, func(contributor placementContributor) bool {
+			return contributor.Name == name
+		}) {
+			continue
+		}
+		applicable = append(applicable, err)
+	}
+	return errors.Join(applicable...)
+}

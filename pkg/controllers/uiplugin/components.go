@@ -65,6 +65,9 @@ func IsVersionAheadOrEqual(currentVersion, version string) bool {
 }
 
 func pluginComponentReconcilers(plugin *uiv1alpha1.UIPlugin, pluginInfo UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
+	if pluginInfo.AreMonitoringFeatsDisabled {
+		return pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)
+	}
 	components := pluginFrontendReconcilers(plugin, pluginInfo, apiReader)
 	return append(components, pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)...)
 }
