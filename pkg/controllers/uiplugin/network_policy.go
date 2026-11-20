@@ -31,18 +31,17 @@ const (
 	healthAnalyzerPort              int32 = 8443
 )
 
-func pluginNetworkPolicyReconcilers(plugin *uiv1alpha1.UIPlugin, pluginInfo UIPluginInfo, namespace string, apiReader client.Reader, korrel8rEnabled, healthAnalyzerEnabled, persesEnabled bool) []reconciler.Reconciler {
-	components := []reconciler.Reconciler{
-		reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(pluginInfo.Name, plugin.Spec.Type, namespace), plugin, apiReader),
-	}
+func pluginBackendNetworkPolicyReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, apiReader client.Reader, features backendFeatures) []reconciler.Reconciler {
+	namespace := info.ResourceNamespace
+	var components []reconciler.Reconciler
 
 	switch plugin.Spec.Type {
 	case uiv1alpha1.TypeTroubleshootingPanel:
-		components = append(components, reconciler.NewOptionalNetworkPolicyUpdater(newKorrel8rNetworkPolicy(namespace), plugin, apiReader, korrel8rEnabled))
+		components = append(components, reconciler.NewOptionalNetworkPolicyUpdater(newKorrel8rNetworkPolicy(namespace), plugin, apiReader, features.korrel8r))
 	case uiv1alpha1.TypeMonitoring:
 		components = append(components,
-			reconciler.NewOptionalNetworkPolicyUpdater(newHealthAnalyzerNetworkPolicy(namespace), plugin, apiReader, healthAnalyzerEnabled),
-			reconciler.NewOptionalNetworkPolicyUpdater(newPersesNetworkPolicy(namespace), plugin, apiReader, persesEnabled),
+			reconciler.NewOptionalNetworkPolicyUpdater(newHealthAnalyzerNetworkPolicy(namespace), plugin, apiReader, features.healthAnalyzer),
+			reconciler.NewOptionalNetworkPolicyUpdater(newPersesNetworkPolicy(namespace), plugin, apiReader, features.perses),
 		)
 	}
 

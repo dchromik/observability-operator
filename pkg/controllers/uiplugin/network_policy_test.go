@@ -5,6 +5,7 @@ import (
 	"sort"
 	"testing"
 
+	"gotest.tools/v3/assert"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
-	"gotest.tools/v3/assert"
+	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
 type expectedNetworkPolicyIngressRule struct {
@@ -273,7 +274,12 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			}
 			client := newNetworkPolicyRecordingClient()
 
-			reconcilers := pluginNetworkPolicyReconcilers(plugin, UIPluginInfo{Name: tc.pluginName}, "openshift-operators", client, tc.korrel8rEnabled, tc.healthAnalyzerEnabled, tc.persesEnabled)
+			info := UIPluginInfo{Name: tc.pluginName, ResourceNamespace: "openshift-operators"}
+			features := backendFeatures{korrel8r: tc.korrel8rEnabled, healthAnalyzer: tc.healthAnalyzerEnabled, perses: tc.persesEnabled}
+			reconcilers := []reconciler.Reconciler{
+				reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(tc.pluginName, tc.pluginType, info.ResourceNamespace), plugin, client),
+			}
+			reconcilers = append(reconcilers, pluginBackendNetworkPolicyReconcilers(plugin, info, client, features)...)
 			for _, reconciler := range reconcilers {
 				assert.NilError(t, reconciler.Reconcile(context.Background(), client, networkPolicyTestScheme(t)))
 			}
