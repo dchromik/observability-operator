@@ -23,8 +23,11 @@ type sharedExecution struct {
 	BackendErrors map[string]error
 }
 
-// This is not wired into Reconcile until disabled/last-owner cleanup is covered.
+// Live routing remains separate until mixed shared/legacy controller tests exist.
 func (rm resourceManager) reconcileSharedPlan(ctx context.Context, plan *sharedPlan) (bool, error) {
+	if plan.State == nil && len(plan.Errors) == 0 {
+		return false, rm.reconcileEmptySharedPlan(ctx, plan)
+	}
 	execution := sharedExecution{BackendErrors: rm.reconcileSharedBackends(ctx, plan)}
 	execution.RuntimeError = rm.applySharedRuntime(ctx, plan)
 	// Pre-apply/cached generation and conditions cannot authorize publication.
@@ -108,7 +111,7 @@ func (rm resourceManager) updateSharedPlanStatuses(ctx context.Context, plan *sh
 	for _, signal := range plan.Signals {
 		observation := sharedObservation{Deployment: execution.Deployment}
 		observation.Disabled = signal.Info != nil && signal.Info.AreMonitoringFeatsDisabled
-		if !observation.Disabled {
+		if !observation.Disabled || (plan.State == nil && len(plan.Errors) == 0) {
 			observation.Error = errors.Join(plan.errorFor(signal.Plugin.Name), execution.RuntimeError)
 		}
 		backendErr := execution.BackendErrors[signal.Plugin.Name]

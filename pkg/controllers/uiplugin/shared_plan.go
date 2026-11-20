@@ -24,10 +24,14 @@ func (rm resourceManager) planSharedReconciliation(ctx context.Context) (*shared
 	if err := rm.k8sClient.List(ctx, plugins); err != nil {
 		return nil, fmt.Errorf("list UIPlugins for shared reconciliation: %w", err)
 	}
-	slices.SortFunc(plugins.Items, func(a, b uiv1alpha1.UIPlugin) int { return cmp.Compare(a.Name, b.Name) })
+	return rm.resolveSharedPlan(ctx, plugins.Items), nil
+}
+
+func (rm resourceManager) resolveSharedPlan(ctx context.Context, plugins []uiv1alpha1.UIPlugin) *sharedPlan {
+	slices.SortFunc(plugins, func(a, b uiv1alpha1.UIPlugin) int { return cmp.Compare(a.Name, b.Name) })
 	plan := &sharedPlan{}
-	for i := range plugins.Items {
-		plugin := &plugins.Items[i]
+	for i := range plugins {
+		plugin := &plugins[i]
 		if !plugin.DeletionTimestamp.IsZero() {
 			continue
 		}
@@ -46,10 +50,10 @@ func (rm resourceManager) planSharedReconciliation(ctx context.Context) (*shared
 		}
 	}
 	if len(plan.Errors) != 0 {
-		return plan, nil
+		return plan
 	}
 	plan.State, plan.Errors = renderSharedState(plan.Signals, rm.pluginConf.ResourcesNamespace, rm.pluginConf.Images["ui-monitoring"])
-	return plan, nil
+	return plan
 }
 
 func (rm resourceManager) sharedPluginInfo(ctx context.Context, plugin *uiv1alpha1.UIPlugin, entry CompatibilityEntry) (*UIPluginInfo, error) {

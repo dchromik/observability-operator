@@ -94,6 +94,33 @@ func TestOwnedDeleterGuardsRaces(t *testing.T) {
 	}
 }
 
+func TestSharedDeleterRequiresExactOwnerSet(t *testing.T) {
+	a := metav1.OwnerReference{APIVersion: "observability.openshift.io/v1alpha1", Kind: "UIPlugin", Name: "a", UID: "a"}
+	b := a
+	b.Name, b.UID = "b", "b"
+	for _, tt := range []struct {
+		name      string
+		actual    []metav1.OwnerReference
+		expected  []metav1.OwnerReference
+		wantError bool
+	}{
+		{name: "equal", actual: []metav1.OwnerReference{b, a}, expected: []metav1.OwnerReference{a, b}},
+		{name: "owner added", actual: []metav1.OwnerReference{a, b}, expected: []metav1.OwnerReference{a}, wantError: true},
+		{name: "owner removed", actual: []metav1.OwnerReference{a}, expected: []metav1.OwnerReference{a, b}, wantError: true},
+		{name: "duplicate actual", actual: []metav1.OwnerReference{a, a}, expected: []metav1.OwnerReference{a, b}, wantError: true},
+		{name: "duplicate expected", actual: []metav1.OwnerReference{a}, expected: []metav1.OwnerReference{a, a}, wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			object := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "shared", UID: "resource", OwnerReferences: tt.actual}}
+			c := fake.NewClientBuilder().WithObjects(object).Build()
+			err := NewSharedDeleter(object, tt.expected, c).Reconcile(t.Context(), c, nil)
+			assert.Equal(t, err != nil, tt.wantError)
+			readErr := c.Get(t.Context(), client.ObjectKeyFromObject(object), object)
+			assert.Equal(t, apierrors.IsNotFound(readErr), !tt.wantError)
+		})
+	}
+}
+
 func TestOwnedDeleterReadValidation(t *testing.T) {
 	object := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "old-sa"}}
 	owner := metav1.OwnerReference{APIVersion: "observability.openshift.io/v1alpha1", Kind: "UIPlugin", Name: "monitoring", UID: "owner"}

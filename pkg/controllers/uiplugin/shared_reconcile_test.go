@@ -264,41 +264,22 @@ func TestSharedBackendsKeepOwnAccountAndErrors(t *testing.T) {
 	}
 }
 
-func TestSharedExecutionDoesNotTreatMissingStateAsTeardown(t *testing.T) {
-	for _, reason := range []string{"disabled", "invalid", "deleted"} {
-		t.Run(reason, func(t *testing.T) {
-			plugin := reconcileTestMonitoring("custom")
-			rm := sharedReconcileTestManager(t, plugin)
-			_, err := reconcileTestPlan(t, rm)
-			assert.NilError(t, err)
-			markSharedAvailable(t, rm)
-			ready, err := reconcileTestPlan(t, rm)
-			assert.NilError(t, err)
-			assert.Assert(t, ready)
-			before, err := rm.getSharedDeployment(t.Context())
-			assert.NilError(t, err)
-			assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKeyFromObject(plugin), plugin))
-			switch reason {
-			case "disabled":
-				plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
-				assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
-			case "invalid":
-				plugin.Spec.Monitoring = nil
-				assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
-			case "deleted":
-				assert.NilError(t, rm.k8sClient.Delete(t.Context(), plugin))
-			}
-			ready, err = reconcileTestPlan(t, rm)
-			assert.Equal(t, err != nil, reason == "invalid")
-			assert.Assert(t, !ready)
-			current, err := rm.getSharedDeployment(t.Context())
-			assert.NilError(t, err)
-			assert.DeepEqual(t, current.Spec, before.Spec)
-			console := &operatorv1.Console{}
-			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "cluster"}, console))
-			assert.DeepEqual(t, console.Spec.Plugins, []string{"logging-view-plugin", "monitoring-console-plugin"})
-		})
-	}
+func TestSharedExecutionPreservesFrontendOnInvalidState(t *testing.T) {
+	plugin := reconcileTestMonitoring("custom")
+	rm := sharedReconcileTestManager(t, plugin)
+	installSharedFrontend(t, rm)
+	before, err := rm.getSharedDeployment(t.Context())
+	assert.NilError(t, err)
+	assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKeyFromObject(plugin), plugin))
+	plugin.Spec.Monitoring = nil
+	assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
+	ready, err := reconcileTestPlan(t, rm)
+	assert.Assert(t, err != nil)
+	assert.Assert(t, !ready)
+	current, err := rm.getSharedDeployment(t.Context())
+	assert.NilError(t, err)
+	assert.DeepEqual(t, current.Spec, before.Spec)
+	assertSharedRegistration(t, rm, true)
 }
 
 func TestSharedStatusFailureDoesNotStarveOtherContributors(t *testing.T) {
