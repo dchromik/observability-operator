@@ -36,7 +36,12 @@ func validateSharedOwners(owners []metav1.OwnerReference) error {
 	return nil
 }
 
-func checkSharedOwners(current client.Object, desired []metav1.OwnerReference) error {
+// CheckSharedOwners lets callers preflight ownership before changing dependent
+// resources. Labels alone do not authorize adoption of a shared resource.
+func CheckSharedOwners(current client.Object, desired []metav1.OwnerReference) error {
+	if err := validateSharedOwners(desired); err != nil {
+		return err
+	}
 	matched := false
 	for _, actual := range current.GetOwnerReferences() {
 		allowedKind := slices.ContainsFunc(desired, func(expected metav1.OwnerReference) bool {

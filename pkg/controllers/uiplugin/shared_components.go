@@ -8,10 +8,7 @@ import (
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
-// Registration and cutover remain the caller's responsibility. This builder is
-// not wired into the live controller until those lifecycle guards exist.
-func sharedFrontendReconcilers(state sharedState, signals []sharedSignal, apiReader client.Reader) ([]reconciler.Reconciler, error) {
-	objects := sharedFrontendObjects(state)
+func sharedFrontendReconcilers(objects []client.Object, signals []sharedSignal, apiReader client.Reader) ([]reconciler.Reconciler, error) {
 	components := make([]reconciler.Reconciler, 0, len(objects))
 	for _, object := range objects {
 		desired, err := withSharedOwners(object, signals)

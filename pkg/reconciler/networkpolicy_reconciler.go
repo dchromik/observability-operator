@@ -152,7 +152,7 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 
 func (r networkPolicyReconciler) checkOwners(current, desired *networkingv1.NetworkPolicy) error {
 	if r.shared {
-		return checkSharedOwners(current, desired.OwnerReferences)
+		return CheckSharedOwners(current, desired.OwnerReferences)
 	}
 	return checkNetworkPolicyController(current, *metav1.GetControllerOf(desired))
 }

@@ -37,7 +37,7 @@ func (r sharedUpdater) Reconcile(ctx context.Context, c client.Client, scheme *r
 	if err != nil {
 		return err
 	}
-	if err := checkSharedOwners(current, desired.GetOwnerReferences()); err != nil {
+	if err := CheckSharedOwners(current, desired.GetOwnerReferences()); err != nil {
 		return err
 	}
 	if err := replaceSharedOwners(ctx, c, current, desired.GetOwnerReferences()); err != nil {
