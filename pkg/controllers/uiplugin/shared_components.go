@@ -2,7 +2,6 @@ package uiplugin
 
 import (
 	networkingv1 "k8s.io/api/networking/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
@@ -24,7 +23,7 @@ func sharedFrontendReconcilers(state sharedState, signals []sharedSignal, apiRea
 			continue
 		}
 		// Labels must not depend on which contributor happens to be first.
-		components = append(components, reconciler.NewUnmanagedUpdater(desired, &metav1.ObjectMeta{Name: sharedPluginName}))
+		components = append(components, reconciler.NewSharedUpdater(desired, sharedPluginName, apiReader))
 	}
 	return components, nil
 }

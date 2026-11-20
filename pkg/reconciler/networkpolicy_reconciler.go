@@ -29,6 +29,15 @@ func NewNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, owner metav1.
 	return NewOptionalNetworkPolicyUpdater(resource, owner, apiReader, true)
 }
 
+// NewSharedNetworkPolicyUpdater requires prepared non-controller owner references.
+// Existing policies must share an exact owner identity with the desired policy;
+// a matching legacy controller owner can be converted in place. With no overlap,
+// wait for GC rather than adopting a policy from a previous owner's incarnation.
+// apiReader must bypass the cache, just as for NewNetworkPolicyUpdater.
+func NewSharedNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, apiReader client.Reader) Reconciler {
+	return networkPolicyReconciler{resource: resource, apiReader: apiReader, present: true, shared: true}
+}
+
 // NewNetworkPolicyDeleter deletes only a policy controlled by the requested owner.
 // A missing policy is already reconciled; an ownership collision is an error.
 func NewNetworkPolicyDeleter(resource *networkingv1.NetworkPolicy, owner metav1.Object, apiReader client.Reader) Reconciler {
@@ -61,7 +70,7 @@ func (r networkPolicyReconciler) desiredPolicy(scheme *runtime.Scheme) (*network
 		return nil, fmt.Errorf("NetworkPolicy %s: name and namespace must be set", key)
 	}
 	if r.shared {
-		if err := validateSharedPolicyOwners(desired.OwnerReferences); err != nil {
+		if err := validateSharedOwners(desired.OwnerReferences); err != nil {
 			return nil, fmt.Errorf("NetworkPolicy %s: %w", key, err)
 		}
 		util.AddCommonLabels(desired, desired.Name)
@@ -127,7 +136,7 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 		return nil
 	}
 	if r.shared {
-		if err := replaceSharedPolicyOwners(ctx, c, current, desired.OwnerReferences); err != nil {
+		if err := replaceSharedOwners(ctx, c, current, desired.OwnerReferences); err != nil {
 			return err
 		}
 	}
@@ -143,7 +152,7 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 
 func (r networkPolicyReconciler) checkOwners(current, desired *networkingv1.NetworkPolicy) error {
 	if r.shared {
-		return checkSharedPolicyOwners(current, desired.OwnerReferences)
+		return checkSharedOwners(current, desired.OwnerReferences)
 	}
 	return checkNetworkPolicyController(current, *metav1.GetControllerOf(desired))
 }

@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr"
+	osv1 "github.com/openshift/api/console/v1"
 	"gotest.tools/v3/assert"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -212,6 +214,9 @@ func newComponentRecordingClient(t *testing.T) *componentRecordingClient {
 	t.Helper()
 	scheme := networkPolicyTestScheme(t)
 	assert.NilError(t, corev1.AddToScheme(scheme))
+	assert.NilError(t, appsv1.AddToScheme(scheme))
+	assert.NilError(t, rbacv1.AddToScheme(scheme))
+	assert.NilError(t, osv1.AddToScheme(scheme))
 	return &componentRecordingClient{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), scheme: scheme}
 }
 
