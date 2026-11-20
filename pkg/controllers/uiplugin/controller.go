@@ -150,7 +150,7 @@ func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 		Owns(&v1.Service{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&v1.ServiceAccount{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&v1.ConfigMap{}, resourceVersionChanged, builder.MatchEveryOwner).
-		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged).
+		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged, builder.MatchEveryOwner).
 		Owns(&rbacv1.Role{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&rbacv1.RoleBinding{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&rbacv1.ClusterRole{}, generationChanged, builder.MatchEveryOwner).

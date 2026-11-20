@@ -10,6 +10,7 @@ import (
 	"github.com/go-logr/logr"
 	"gotest.tools/v3/assert"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,9 +31,9 @@ func TestSharedFrontendReconcilers(t *testing.T) {
 	state, errs := renderSharedState(signals, "operator", "shared-image")
 	assertNoErrors(t, errs)
 	originalConfig := state.Info.ConfigMap.DeepCopy()
-	components, err := sharedFrontendReconcilers(*state, signals)
-	assert.NilError(t, err)
 	c := newComponentRecordingClient(t)
+	components, err := sharedFrontendReconcilers(*state, signals, c)
+	assert.NilError(t, err)
 	reconcileComponents(t, c, components)
 
 	assert.DeepEqual(t, c.appliedKeys(), []string{
@@ -41,10 +42,18 @@ func TestSharedFrontendReconcilers(t *testing.T) {
 		"ClusterRoleBinding//troubleshooting-panel-cluster-monitoring-view",
 		"ClusterRoleBinding//troubleshooting-panel-korrel8r",
 		"ConfigMap/operator/monitoring-config", "ConsolePlugin//monitoring-console-plugin",
-		"Deployment/operator/monitoring", "RoleBinding/openshift-monitoring/monitoring-alertmanager-view-rolebinding",
+		"Deployment/operator/monitoring", "NetworkPolicy/operator/monitoring-network-policy",
+		"RoleBinding/openshift-monitoring/monitoring-alertmanager-view-rolebinding",
 		"Service/operator/monitoring",
 		"ServiceAccount/operator/monitoring-sa",
 	})
+	assert.Equal(t, c.applied[0].GetKind(), "NetworkPolicy")
+	policy := &networkingv1.NetworkPolicy{}
+	assert.NilError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(c.applied[0].Object, policy))
+	assert.Equal(t, len(policy.Spec.Ingress[0].Ports), 3)
+	for i, port := range []int32{9443, 9444, 9445} {
+		assert.Equal(t, policy.Spec.Ingress[0].Ports[i].Port.IntVal, port)
+	}
 	for _, object := range c.applied {
 		assert.Equal(t, len(object.GetOwnerReferences()), len(signals))
 		for _, owner := range object.GetOwnerReferences() {
@@ -57,6 +66,26 @@ func TestSharedFrontendReconcilers(t *testing.T) {
 	assert.DeepEqual(t, state.Info.ConfigMap, originalConfig)
 }
 
+func TestSharedFrontendPolicyCollisionBlocksWorkloads(t *testing.T) {
+	signals := sharedTestSignals(t)[:1]
+	signals[0].Plugin.UID = "uid"
+	state, errs := renderSharedState(signals, "operator", "image")
+	assertNoErrors(t, errs)
+	c := newComponentRecordingClient(t)
+	policy := newPluginBackendNetworkPolicy(sharedPluginName, uiv1alpha1.TypeMonitoring, "operator")
+	assert.NilError(t, c.Client.Create(t.Context(), policy))
+	components, err := sharedFrontendReconcilers(*state, signals, c)
+	assert.NilError(t, err)
+	for _, component := range components {
+		err = component.Reconcile(t.Context(), c, c.scheme)
+		if err != nil {
+			break
+		}
+	}
+	assert.ErrorContains(t, err, "ownership conflict")
+	assert.Equal(t, len(c.applied), 0)
+}
+
 func TestSharedFrontendPreservesDeploymentOnConflict(t *testing.T) {
 	signals := sharedTestSignals(t)[:1]
 	signals[0].Plugin.UID = "monitoring-uid"
@@ -66,11 +95,11 @@ func TestSharedFrontendPreservesDeploymentOnConflict(t *testing.T) {
 	// Each new plan is stateless, as after an operator restart. Neither may
 	// apply a default Deployment over a previously working placement.
 	for range 2 {
-		components, err := sharedFrontendReconcilers(*state, signals)
-		assert.NilError(t, err)
 		c := newComponentRecordingClient(t)
+		components, err := sharedFrontendReconcilers(*state, signals, c)
+		assert.NilError(t, err)
 		reconcileComponents(t, c, components)
-		assert.Equal(t, len(c.applied), 4)
+		assert.Equal(t, len(c.applied), 5)
 		for _, object := range c.applied {
 			assert.Assert(t, object.GetKind() != "Deployment")
 		}
@@ -87,9 +116,9 @@ func TestSharedFrontendRecomputesOwners(t *testing.T) {
 		retained[0].Plugin.UID = "recreated"
 		state, errs := renderSharedState(retained, "operator", "image")
 		assertNoErrors(t, errs)
-		components, err := sharedFrontendReconcilers(*state, retained)
-		assert.NilError(t, err)
 		c := newComponentRecordingClient(t)
+		components, err := sharedFrontendReconcilers(*state, retained, c)
+		assert.NilError(t, err)
 		reconcileComponents(t, c, components)
 		for _, object := range c.applied {
 			assert.Equal(t, len(object.GetOwnerReferences()), len(retained))
@@ -120,7 +149,7 @@ func TestSharedFrontendRejectsInvalidOwners(t *testing.T) {
 			case "empty":
 				signals = nil
 			}
-			components, err := sharedFrontendReconcilers(*state, signals)
+			components, err := sharedFrontendReconcilers(*state, signals, newComponentRecordingClient(t))
 			assert.Assert(t, err != nil)
 			assert.Equal(t, len(components), 0)
 		})
@@ -192,18 +221,6 @@ func (c *componentRecordingClient) Apply(_ context.Context, config runtime.Apply
 		c.applied = append(c.applied, object)
 	}
 	return err
-}
-
-func (c *componentRecordingClient) Create(ctx context.Context, object client.Object, opts ...client.CreateOption) error {
-	recorded, err := recordedObject(object)
-	if err != nil {
-		return err
-	}
-	if err := c.Client.Create(ctx, object, opts...); err != nil {
-		return err
-	}
-	c.applied = append(c.applied, recorded)
-	return nil
 }
 
 func (c *componentRecordingClient) Delete(_ context.Context, object client.Object, _ ...client.DeleteOption) error {
