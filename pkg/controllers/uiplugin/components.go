@@ -307,7 +307,8 @@ func newDeployment(info UIPluginInfo, namespace string, config *uiv1alpha1.Deplo
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: info.Name,
+						// The shared monitoring ConfigMap is not named after its Deployment.
+						Name: info.ConfigMap.Name,
 					},
 				},
 			},

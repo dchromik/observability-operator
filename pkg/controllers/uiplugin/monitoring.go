@@ -19,6 +19,10 @@ const (
 	persesServiceName   = "perses"
 	PersesUserFSGroupID = int64(65534)
 
+	// Proxies and service ports served by the monitoring plugin deployment itself.
+	alertmanagerProxyAlias = "alertmanager-proxy"
+	thanosProxyAlias       = "thanos-proxy"
+
 	persesCASourceDir = "/ca"
 )
 
@@ -108,14 +112,14 @@ func addAcmAlertingProxy(pluginInfo *UIPluginInfo, name string, namespace string
 	)
 	pluginInfo.Proxies = append(pluginInfo.Proxies,
 		PluginProxy{
-			Alias:            "alertmanager-proxy",
+			Alias:            alertmanagerProxyAlias,
 			ServiceName:      name,
 			ServiceNamespace: namespace,
 			ServicePort:      9444,
 			Authorize:        true,
 		},
 		PluginProxy{
-			Alias:            "thanos-proxy",
+			Alias:            thanosProxyAlias,
 			ServiceName:      name,
 			ServiceNamespace: namespace,
 			ServicePort:      9445,
@@ -192,13 +196,13 @@ func newMonitoringService(name string, namespace string) *corev1.Service {
 				},
 				{
 					Port:       9444,
-					Name:       "alertmanager-proxy",
+					Name:       alertmanagerProxyAlias,
 					Protocol:   corev1.ProtocolTCP,
 					TargetPort: intstr.FromInt32(9444),
 				},
 				{
 					Port:       9445,
-					Name:       "thanos-proxy",
+					Name:       thanosProxyAlias,
 					Protocol:   corev1.ProtocolTCP,
 					TargetPort: intstr.FromInt32(9445),
 				},
