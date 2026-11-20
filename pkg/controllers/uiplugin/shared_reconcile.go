@@ -23,7 +23,6 @@ type sharedExecution struct {
 	BackendErrors map[string]error
 }
 
-// The ready result authorizes the future cutover phase, not deletion by itself.
 // This is not wired into Reconcile until disabled/last-owner cleanup is covered.
 func (rm resourceManager) reconcileSharedPlan(ctx context.Context, plan *sharedPlan) (bool, error) {
 	execution := sharedExecution{BackendErrors: rm.reconcileSharedBackends(ctx, plan)}
@@ -36,6 +35,9 @@ func (rm resourceManager) reconcileSharedPlan(ctx context.Context, plan *sharedP
 		execution.RuntimeError == nil && sharedDeploymentAvailable(deployment)
 	if ready {
 		execution.RuntimeError = rm.publishSharedFrontend(ctx, plan)
+	}
+	if ready && execution.RuntimeError == nil {
+		execution.RuntimeError = rm.cleanupObsoleteMonitoringFrontends(ctx, plan)
 	}
 	err := errors.Join(errors.Join(plan.Errors...), execution.RuntimeError, rm.updateSharedPlanStatuses(ctx, plan, execution))
 	return ready && err == nil, err
