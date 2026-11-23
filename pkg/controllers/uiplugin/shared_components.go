@@ -41,7 +41,9 @@ func sharedFrontendObjects(state sharedState) []client.Object {
 	if info.ConfigMap != nil {
 		objects = append(objects, info.ConfigMap)
 	}
-	objects = append(objects, state.RBAC...)
+	for _, object := range state.RBAC {
+		objects = append(objects, sharedFrontendRBACObject(object, namespace))
+	}
 	// A nil placement means a conflict, not default scheduling. Omitting the
 	// entire Deployment preserves the live last-known-good state across restarts.
 	if state.Placement != nil {

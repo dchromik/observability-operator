@@ -66,6 +66,9 @@ func TestSharedFrontendReconcilers(t *testing.T) {
 	}
 	assert.Equal(t, len(c.deleted), 0)
 	assert.DeepEqual(t, state.Info.ConfigMap, originalConfig)
+	for _, object := range state.RBAC {
+		assert.Equal(t, object.GetLabels()[sharedFrontendRBACLabel], "")
+	}
 }
 
 func TestSharedFrontendPolicyCollisionBlocksWorkloads(t *testing.T) {

@@ -32,6 +32,11 @@ func (rm resourceManager) teardownSharedMonitoring(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	rbac, err := rm.sharedRBACDeleters(ctx, plan)
+	if err != nil {
+		return err
+	}
+	components = append(components, rbac...)
 	// Preflight all ownership before deregistration; remove traffic before
 	// deleting runtime resources. Conflicting console edits must be retried.
 	if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, ConsoleNameForType(uiv1alpha1.TypeMonitoring))); err != nil {
@@ -41,12 +46,11 @@ func (rm resourceManager) teardownSharedMonitoring(ctx context.Context) error {
 }
 
 func (rm resourceManager) liveMonitoringTeardownPlan(ctx context.Context) (*sharedPlan, error) {
-	plugins := &uiv1alpha1.UIPluginList{}
-	if err := rm.apiReader.List(ctx, plugins); err != nil {
+	// A cached empty plan cannot authorize destructive writes after re-enable.
+	plan, err := rm.readLiveSharedPlan(ctx)
+	if err != nil {
 		return nil, err
 	}
-	// A cached empty plan cannot authorize destructive writes after re-enable.
-	plan := rm.resolveSharedPlan(ctx, plugins.Items)
 	if plan.State != nil || len(plan.Errors) != 0 {
 		return nil, errors.Join(errors.New("shared teardown requires a valid empty live plan; replan shared contributors"), errors.Join(plan.Errors...))
 	}
@@ -56,6 +60,14 @@ func (rm resourceManager) liveMonitoringTeardownPlan(ctx context.Context) (*shar
 		}
 	}
 	return plan, nil
+}
+
+func (rm resourceManager) readLiveSharedPlan(ctx context.Context) (*sharedPlan, error) {
+	plugins := &uiv1alpha1.UIPluginList{}
+	if err := rm.apiReader.List(ctx, plugins); err != nil {
+		return nil, err
+	}
+	return rm.resolveSharedPlan(ctx, plugins.Items), nil
 }
 
 func (rm resourceManager) sharedMonitoringDeleters(ctx context.Context, plan *sharedPlan) ([]reconciler.Reconciler, error) {

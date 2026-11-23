@@ -36,13 +36,21 @@ func (rm resourceManager) reconcileSharedPlan(ctx context.Context, plan *sharedP
 	ready := plan.State != nil && len(plan.Errors) == 0 && len(execution.BackendErrors) == 0 &&
 		execution.RuntimeError == nil && sharedDeploymentAvailable(deployment)
 	if ready {
-		execution.RuntimeError = rm.publishSharedFrontend(ctx, plan)
-	}
-	if ready && execution.RuntimeError == nil {
-		execution.RuntimeError = rm.cleanupObsoleteMonitoringFrontends(ctx, plan)
+		ready, execution.RuntimeError = rm.completeSharedCutover(ctx, plan)
 	}
 	err := errors.Join(errors.Join(plan.Errors...), execution.RuntimeError, rm.updateSharedPlanStatuses(ctx, plan, execution))
 	return ready && err == nil, err
+}
+
+func (rm resourceManager) completeSharedCutover(ctx context.Context, plan *sharedPlan) (bool, error) {
+	if err := rm.publishSharedFrontend(ctx, plan); err != nil {
+		return false, err
+	}
+	retired, err := rm.retireSharedRBAC(ctx, plan)
+	if err != nil || !retired {
+		return false, err
+	}
+	return true, rm.cleanupObsoleteMonitoringFrontends(ctx, plan)
 }
 
 func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sharedPlan) map[string]error {

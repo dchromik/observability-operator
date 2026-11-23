@@ -10,6 +10,7 @@ import (
 	"gotest.tools/v3/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	extensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -139,6 +140,44 @@ func TestSharedControllerAPIServerTakeover(t *testing.T) {
 	assert.NilError(t, err)
 	assertSharedRegistration(t, rm, false)
 	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(legacy), &appsv1.Deployment{})))
+}
+
+func TestSharedControllerAPIServerRBAC(t *testing.T) {
+	rm := sharedEnvtestManager(t)
+	enableSharedTracingForTest(t)
+	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
+	monitoring := reconcileTestMonitoring(sharedPluginName)
+	tracing := sharedTestSignals(t)[2].Plugin
+	for _, plugin := range []*uiv1alpha1.UIPlugin{monitoring, tracing} {
+		plugin.UID = ""
+		assert.NilError(t, rm.k8sClient.Create(t.Context(), plugin))
+	}
+	finishSharedTestRollout(t, rm, tracing.Name)
+	role := &rbacv1.ClusterRole{}
+	key := client.ObjectKey{Name: "distributed-tracing-cr"}
+	assert.NilError(t, rm.apiReader.Get(t.Context(), key, role))
+	assert.Equal(t, role.Labels[sharedFrontendRBACLabel], "operator")
+	oldUID := role.UID
+	assert.NilError(t, rm.k8sClient.Delete(t.Context(), tracing))
+	_, err := liveReconcile(t, rm, tracing.Name)
+	assert.NilError(t, err)
+	assert.NilError(t, rm.apiReader.Get(t.Context(), key, role))
+	markSharedAvailable(t, rm)
+	_, err = liveReconcile(t, rm, tracing.Name)
+	assert.NilError(t, err)
+	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), key, role)))
+	tracing = sharedTestSignals(t)[2].Plugin
+	assert.NilError(t, rm.k8sClient.Create(t.Context(), tracing))
+	finishSharedTestRollout(t, rm, tracing.Name)
+	assert.NilError(t, rm.apiReader.Get(t.Context(), key, role))
+	assert.Assert(t, role.UID != oldUID)
+	assert.NilError(t, rm.k8sClient.Delete(t.Context(), monitoring))
+	assert.NilError(t, rm.k8sClient.Delete(t.Context(), tracing))
+	_, err = liveReconcile(t, rm, tracing.Name)
+	assert.NilError(t, err)
+	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), key, role)))
+	binding := &rbacv1.ClusterRoleBinding{}
+	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "distributed-tracing-crb"}, binding)))
 }
 
 func TestSharedControllerAPIServerPerses(t *testing.T) {

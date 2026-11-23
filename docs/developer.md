@@ -94,7 +94,8 @@ kubeconfig's cluster. By default, envtest downloads and caches binaries; set
 
 Coverage includes native Deployment selector immutability, Service allocation
 retention, exact owner-reference replacement, publication gating, frontend
-withdrawal, and Perses datasource/dashboard SSA and cleanup. The tests install
+withdrawal, marked frontend RBAC retirement/recreation, and Perses datasource/
+dashboard SSA and cleanup. The tests install
 COO's real UIPlugin CRD, but permissive fixtures for external APIs: they do not
 validate OpenShift/Perses admission or operator behavior. Deployment availability
 is set explicitly because envtest has no workload controllers. Garbage collection,

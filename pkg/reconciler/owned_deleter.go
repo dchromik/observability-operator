@@ -41,6 +41,12 @@ func (r ownedDeleter) Reconcile(ctx context.Context, c client.Client, _ *runtime
 	if err := r.reader.Get(ctx, client.ObjectKeyFromObject(current), current); err != nil {
 		return client.IgnoreNotFound(err)
 	}
+	// A caller that preflighted a live object also authorized its metadata
+	// (for example, a frontend marker). Do not widen that decision on reread.
+	if (r.resource.GetUID() != "" && r.resource.GetUID() != current.GetUID()) ||
+		(r.resource.GetResourceVersion() != "" && r.resource.GetResourceVersion() != current.GetResourceVersion()) {
+		return fmt.Errorf("resource %s: identity or metadata changed since deletion planning", client.ObjectKeyFromObject(current))
+	}
 	if err := validateOwnedDeletion(current, r.owners); err != nil {
 		return err
 	}
