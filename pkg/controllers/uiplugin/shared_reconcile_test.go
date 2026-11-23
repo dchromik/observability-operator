@@ -38,12 +38,18 @@ func reconcileTestMonitoring(name string) *uiv1alpha1.UIPlugin {
 	return plugin
 }
 
-func sharedReconcileTestManager(t *testing.T, plugins ...*uiv1alpha1.UIPlugin) resourceManager {
+func sharedReconcileTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{kubescheme.AddToScheme, uiv1alpha1.AddToScheme, osv1.AddToScheme, operatorv1.AddToScheme, monv1.AddToScheme, persesv1alpha2.AddToScheme} {
 		assert.NilError(t, add(scheme))
 	}
+	return scheme
+}
+
+func sharedReconcileTestManager(t *testing.T, plugins ...*uiv1alpha1.UIPlugin) resourceManager {
+	t.Helper()
+	scheme := sharedReconcileTestScheme(t)
 	objects := []client.Object{&operatorv1.Console{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: operatorv1.ConsoleSpec{Plugins: []string{"logging-view-plugin"}}}}
 	for _, plugin := range plugins {
 		objects = append(objects, plugin)
@@ -113,7 +119,7 @@ func markSharedAvailable(t *testing.T, rm resourceManager) {
 	deployment, err := rm.getSharedDeployment(t.Context())
 	assert.NilError(t, err)
 	assert.Assert(t, deployment != nil)
-	deployment.Status = appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, AvailableReplicas: 1,
+	deployment.Status = appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1,
 		Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue}}}
 	assert.NilError(t, rm.k8sClient.Status().Update(t.Context(), deployment))
 }

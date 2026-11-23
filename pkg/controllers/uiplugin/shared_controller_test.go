@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	osv1 "github.com/openshift/api/console/v1"
+	persesv1alpha2 "github.com/rhobs/perses-operator/api/v1alpha2"
 	"gotest.tools/v3/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,6 +25,18 @@ import (
 func liveReconcile(t *testing.T, rm resourceManager, name string) (ctrl.Result, error) {
 	t.Helper()
 	return rm.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+}
+
+func TestLiveDisabledPersesDeletesGlobalDatasource(t *testing.T) {
+	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
+	global := &persesv1alpha2.PersesGlobalDatasource{ObjectMeta: metav1.ObjectMeta{Name: "global-thanos-querier-datasource"}}
+	namespaced := &persesv1alpha2.PersesDatasource{ObjectMeta: metav1.ObjectMeta{Name: global.Name, Namespace: "operator"}}
+	assert.NilError(t, rm.k8sClient.Create(t.Context(), global))
+	assert.NilError(t, rm.k8sClient.Create(t.Context(), namespaced))
+	_, err := liveReconcile(t, rm, sharedPluginName)
+	assert.NilError(t, err)
+	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(global), global)))
+	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(namespaced), namespaced))
 }
 
 func TestLiveSharedMonitoringRouting(t *testing.T) {
