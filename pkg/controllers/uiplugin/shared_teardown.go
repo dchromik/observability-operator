@@ -37,7 +37,7 @@ func (rm resourceManager) teardownSharedMonitoring(ctx context.Context) error {
 	if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, ConsoleNameForType(uiv1alpha1.TypeMonitoring))); err != nil {
 		return err
 	}
-	return rm.applySharedComponents(ctx, components)
+	return rm.applyComponents(ctx, components)
 }
 
 func (rm resourceManager) liveMonitoringTeardownPlan(ctx context.Context) (*sharedPlan, error) {

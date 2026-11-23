@@ -23,7 +23,6 @@ type sharedExecution struct {
 	BackendErrors map[string]error
 }
 
-// Live routing remains separate until mixed shared/legacy controller tests exist.
 func (rm resourceManager) reconcileSharedPlan(ctx context.Context, plan *sharedPlan) (bool, error) {
 	if plan.State == nil && len(plan.Errors) == 0 {
 		return false, rm.reconcileEmptySharedPlan(ctx, plan)
@@ -60,7 +59,7 @@ func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sha
 			account := reconciler.NewUpdater(newServiceAccount(signal.Plugin.Name, rm.pluginConf.ResourcesNamespace), signal.Plugin)
 			components = append([]reconciler.Reconciler{account}, components...)
 		}
-		if err := rm.applySharedComponents(ctx, components); err != nil {
+		if err := rm.applyComponents(ctx, components); err != nil {
 			backendErrors[signal.Plugin.Name] = fmt.Errorf("UIPlugin %s backend: %w", signal.Plugin.Name, err)
 		}
 	}
@@ -92,7 +91,7 @@ func (rm resourceManager) applySharedRuntime(ctx context.Context, plan *sharedPl
 	if err != nil {
 		return err
 	}
-	return rm.applySharedComponents(ctx, components)
+	return rm.applyComponents(ctx, components)
 }
 
 func (rm resourceManager) publishSharedFrontend(ctx context.Context, plan *sharedPlan) error {
@@ -121,7 +120,7 @@ func (rm resourceManager) updateSharedPlanStatuses(ctx context.Context, plan *sh
 	return errors.Join(errs...)
 }
 
-func (rm resourceManager) applySharedComponents(ctx context.Context, components []reconciler.Reconciler) error {
+func (rm resourceManager) applyComponents(ctx context.Context, components []reconciler.Reconciler) error {
 	for _, component := range components {
 		if err := component.Reconcile(ctx, rm.k8sClient, rm.scheme); err != nil {
 			return err
