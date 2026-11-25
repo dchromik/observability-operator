@@ -20,8 +20,11 @@ func pluginBackendFeatures(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backe
 	if plugin.Spec.Type != uiv1alpha1.TypeMonitoring || config == nil {
 		return features
 	}
-	features.healthAnalyzer = (validateHealthanalyzerConfig(config) || validateIncidentsConfig(config)) && info.HealthAnalyzerImage != ""
-	features.perses = validatePersesConfig(config)
+	healthAnalyzerEnabled, _ := validateHealthanalyzerConfig(config)
+	incidentsEnabled, _ := validateIncidentsConfig(config)
+	persesEnabled, _ := validatePersesConfig(config)
+	features.healthAnalyzer = (healthAnalyzerEnabled || incidentsEnabled) && info.HealthAnalyzerImage != ""
+	features.perses = persesEnabled
 	return features
 }
 
