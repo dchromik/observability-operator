@@ -267,3 +267,19 @@ func TestSharedTeardownConsoleNamesCoverContributorRegistrations(t *testing.T) {
 	}}
 	assert.DeepEqual(t, sharedTeardownConsoleNames(plan, "operator"), []string{"logging-view-plugin", "monitoring-console-plugin"})
 }
+
+func TestObsoleteFrontendObjectsTreatClusterRBACAsClusterScoped(t *testing.T) {
+	enableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
+	rm := sharedReconcileTestManager(t, cleanupTestSignalPlugin("custom-tracing", uiv1alpha1.TypeDistributedTracing))
+	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
+	plan, err := rm.planSharedReconciliation(t.Context())
+	assert.NilError(t, err)
+	// Contributors build cluster-scoped RBAC from templates that carry a namespace.
+	assert.Assert(t, len(plan.State.RBAC) > 0)
+	for _, object := range obsoleteFrontendObjects(plan.Signals[0], *plan.State) {
+		switch object.(type) {
+		case *rbacv1.ClusterRole, *rbacv1.ClusterRoleBinding:
+			t.Errorf("%T %s is desired shared RBAC", object, object.GetName())
+		}
+	}
+}

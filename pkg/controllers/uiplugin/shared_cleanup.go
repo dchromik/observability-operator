@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -123,5 +124,12 @@ func korrel8rBackendObjects(namespace string, info UIPluginInfo) []client.Object
 }
 
 func frontendObjectIdentity(object client.Object) string {
-	return fmt.Sprintf("%T/%s", object, client.ObjectKeyFromObject(object))
+	key := client.ObjectKeyFromObject(object)
+	// RBAC templates carry a namespace even for cluster-scoped kinds, while the
+	// API server drops it from stored objects.
+	switch object.(type) {
+	case *rbacv1.ClusterRole, *rbacv1.ClusterRoleBinding:
+		key.Namespace = ""
+	}
+	return fmt.Sprintf("%T/%s", object, key)
 }
