@@ -31,13 +31,18 @@ const (
 	healthAnalyzerPort              int32 = 8443
 )
 
-func pluginBackendNetworkPolicyReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, apiReader client.Reader, features backendFeatures) []reconciler.Reconciler {
+func pluginBackendNetworkPolicyReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, apiReader client.Reader, scope backendScope) []reconciler.Reconciler {
 	namespace := info.ResourceNamespace
+	features := scope.features(plugin, info)
 	var components []reconciler.Reconciler
 
 	switch plugin.Spec.Type {
 	case uiv1alpha1.TypeTroubleshootingPanel:
-		components = append(components, reconciler.NewOptionalNetworkPolicyUpdater(newKorrel8rNetworkPolicy(namespace), plugin, apiReader, features.korrel8r))
+		// A disabled optional updater deletes the policy, so a backend outside the
+		// caller's scope must be skipped rather than disabled.
+		if scope.korrel8r {
+			components = append(components, reconciler.NewOptionalNetworkPolicyUpdater(newKorrel8rNetworkPolicy(namespace), plugin, apiReader, features.korrel8r))
+		}
 	case uiv1alpha1.TypeMonitoring:
 		components = append(components,
 			reconciler.NewOptionalNetworkPolicyUpdater(newHealthAnalyzerNetworkPolicy(namespace), plugin, apiReader, features.healthAnalyzer),

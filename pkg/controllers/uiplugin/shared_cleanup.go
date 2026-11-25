@@ -94,7 +94,7 @@ func backendFrontendDependencies(signal sharedSignal) []client.Object {
 	if signal.Plugin.Spec.Type == uiv1alpha1.TypeMonitoring {
 		objects = append(objects, newHealthAnalyzerDeployment(namespace, signal.Plugin.Name+serviceAccountSuffix, info))
 	}
-	if pluginBackendFeatures(signal.Plugin, info).korrel8r {
+	if korrel8rUsers(signal.Plugin, info) {
 		objects = append(objects, korrel8rBackendObjects(namespace, info)...)
 	}
 	return objects

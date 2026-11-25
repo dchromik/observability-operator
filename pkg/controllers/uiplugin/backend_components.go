@@ -15,7 +15,7 @@ type backendFeatures struct {
 }
 
 func pluginBackendFeatures(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backendFeatures {
-	features := backendFeatures{korrel8r: plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel && info.Korrel8rImage != ""}
+	features := backendFeatures{korrel8r: korrel8rRequired(plugin, info)}
 	config := plugin.Spec.Monitoring
 	if plugin.Spec.Type != uiv1alpha1.TypeMonitoring || config == nil {
 		return features
@@ -28,9 +28,51 @@ func pluginBackendFeatures(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backe
 	return features
 }
 
+// korrel8rRequired reports whether a contributor needs the Korrel8r workload to
+// exist. Only TroubleshootingPanel configures it.
+func korrel8rRequired(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) bool {
+	return plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel && info.Korrel8rImage != ""
+}
+
+// korrel8rUsers reports whether a contributor's frontend proxies to Korrel8r. Such a
+// contributor keeps the workload alive but does not provide its configuration.
+func korrel8rUsers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) bool {
+	if info.Korrel8rImage == "" {
+		return false
+	}
+	switch plugin.Spec.Type {
+	case uiv1alpha1.TypeTroubleshootingPanel, uiv1alpha1.TypeLogging:
+		return true
+	}
+	return false
+}
+
 func pluginBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
+	return backendReconcilers(plugin, info, logger, apiReader, backendScope{korrel8r: true})
+}
+
+// sharedBackendReconcilers excludes Korrel8r: the shared path reconciles one
+// instance owned by every contributor that references it.
+func sharedBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
+	return backendReconcilers(plugin, info, logger, apiReader, backendScope{})
+}
+
+// backendScope selects the backends the caller owns. A backend outside the scope is
+// left untouched: the shared path owns Korrel8r, including its policy, together
+// with every contributor that references it.
+type backendScope struct {
+	korrel8r bool
+}
+
+func (s backendScope) features(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backendFeatures {
 	features := pluginBackendFeatures(plugin, info)
-	components := pluginBackendNetworkPolicyReconcilers(plugin, info, apiReader, features)
+	features.korrel8r = features.korrel8r && s.korrel8r
+	return features
+}
+
+func backendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader, scope backendScope) []reconciler.Reconciler {
+	features := scope.features(plugin, info)
+	components := pluginBackendNetworkPolicyReconcilers(plugin, info, apiReader, scope)
 	switch plugin.Spec.Type {
 	case uiv1alpha1.TypeLogging:
 		for _, role := range info.ClusterRoles {

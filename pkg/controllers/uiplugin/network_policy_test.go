@@ -220,6 +220,7 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 		korrel8rEnabled       bool
 		healthAnalyzerEnabled bool
 		persesEnabled         bool
+		sharedScope           bool
 		expectedPolicyNames   []string
 	}{
 		{
@@ -228,6 +229,14 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
 			korrel8rEnabled:     true,
 			expectedPolicyNames: []string{"korrel8r-network-policy", "troubleshooting-panel-network-policy"},
+		},
+		{
+			name:                "troubleshooting on the shared path leaves the korrel8r policy alone",
+			pluginName:          "troubleshooting-panel",
+			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
+			korrel8rEnabled:     true,
+			sharedScope:         true,
+			expectedPolicyNames: []string{"troubleshooting-panel-network-policy"},
 		},
 		{
 			name:                "troubleshooting with korrel8r disabled",
@@ -275,11 +284,25 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			client := newNetworkPolicyRecordingClient()
 
 			info := UIPluginInfo{Name: tc.pluginName, ResourceNamespace: "openshift-operators"}
-			features := backendFeatures{korrel8r: tc.korrel8rEnabled, healthAnalyzer: tc.healthAnalyzerEnabled, perses: tc.persesEnabled}
+			if tc.korrel8rEnabled {
+				info.Korrel8rImage = "korrel8r"
+			}
+			if tc.healthAnalyzerEnabled || tc.persesEnabled {
+				plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
+			}
+			if tc.healthAnalyzerEnabled {
+				info.HealthAnalyzerImage = "health"
+				plugin.Spec.Monitoring.ClusterHealthAnalyzer = &uiv1alpha1.ClusterHealthAnalyzerReference{Enabled: true}
+			}
+			if tc.persesEnabled {
+				info.PersesImage = "perses"
+				plugin.Spec.Monitoring.Perses = &uiv1alpha1.PersesReference{Enabled: true}
+			}
+			scope := backendScope{korrel8r: !tc.sharedScope}
 			reconcilers := []reconciler.Reconciler{
 				reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(tc.pluginName, tc.pluginType, info.ResourceNamespace), plugin, client),
 			}
-			reconcilers = append(reconcilers, pluginBackendNetworkPolicyReconcilers(plugin, info, client, features)...)
+			reconcilers = append(reconcilers, pluginBackendNetworkPolicyReconcilers(plugin, info, client, scope)...)
 			for _, reconciler := range reconcilers {
 				assert.NilError(t, reconciler.Reconcile(context.Background(), client, networkPolicyTestScheme(t)))
 			}

@@ -62,7 +62,7 @@ func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sha
 		if signal.Info == nil {
 			continue
 		}
-		components := pluginBackendReconcilers(signal.Plugin, *signal.Info, rm.logger, rm.apiReader)
+		components := sharedBackendReconcilers(signal.Plugin, *signal.Info, rm.logger, rm.apiReader)
 		if signal.Plugin.Name != sharedPluginName && pluginBackendFeatures(signal.Plugin, *signal.Info).healthAnalyzer {
 			account := reconciler.NewUpdater(newServiceAccount(signal.Plugin.Name, rm.pluginConf.ResourcesNamespace), signal.Plugin)
 			components = append([]reconciler.Reconciler{account}, components...)
@@ -71,7 +71,18 @@ func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sha
 			backendErrors[signal.Plugin.Name] = fmt.Errorf("UIPlugin %s backend: %w", signal.Plugin.Name, err)
 		}
 	}
+	if err := rm.applySharedKorrel8r(ctx, plan); err != nil {
+		recordKorrel8rError(backendErrors, sharedKorrel8rUsers(plan.Signals), err)
+	}
 	return backendErrors
+}
+
+// recordKorrel8rError reports a shared workload failure on every contributor that
+// proxies to it: none of them can serve Korrel8r queries.
+func recordKorrel8rError(backendErrors map[string]error, users []sharedSignal, err error) {
+	for _, user := range users {
+		backendErrors[user.Plugin.Name] = errors.Join(backendErrors[user.Plugin.Name], fmt.Errorf("UIPlugin %s Korrel8r backend: %w", user.Plugin.Name, err))
+	}
 }
 
 func (rm resourceManager) applySharedRuntime(ctx context.Context, plan *sharedPlan) error {
