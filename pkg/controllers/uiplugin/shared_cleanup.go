@@ -11,21 +11,29 @@ import (
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
-func (rm resourceManager) cleanupObsoleteMonitoringFrontends(ctx context.Context, plan *sharedPlan) error {
+func (rm resourceManager) cleanupObsoleteFrontends(ctx context.Context, plan *sharedPlan) error {
 	for _, signal := range plan.Signals {
-		if signal.Plugin.Spec.Type != uiv1alpha1.TypeMonitoring || signal.Info == nil {
+		if signal.Info == nil {
 			continue
 		}
-		if err := rm.cleanupObsoleteMonitoringFrontend(ctx, signal, *plan.State); err != nil {
+		if err := rm.cleanupObsoleteFrontend(ctx, signal, *plan.State); err != nil {
 			return fmt.Errorf("UIPlugin %s obsolete frontend: %w", signal.Plugin.Name, err)
 		}
 	}
 	return nil
 }
 
-func (rm resourceManager) cleanupObsoleteMonitoringFrontend(ctx context.Context, signal sharedSignal, state sharedState) error {
+func (rm resourceManager) cleanupObsoleteFrontend(ctx context.Context, signal sharedSignal, state sharedState) error {
+	// The shared plugin serves this signal's features now, so its per-type
+	// registration must go before the objects it points at. Monitoring keeps
+	// its own console name as the shared one.
+	if legacy := signal.Info.ConsoleName; legacy != state.Info.ConsoleName {
+		if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, legacy)); err != nil {
+			return err
+		}
+	}
 	owner := metav1.OwnerReference{APIVersion: uiv1alpha1.GroupVersion.String(), Kind: "UIPlugin", Name: signal.Plugin.Name, UID: signal.Plugin.UID}
-	for _, object := range obsoleteMonitoringFrontendObjects(signal, state) {
+	for _, object := range obsoleteFrontendObjects(signal, state) {
 		if err := reconciler.NewOwnedDeleter(object, owner, rm.apiReader).Reconcile(ctx, rm.k8sClient, rm.scheme); err != nil {
 			return err
 		}
@@ -33,7 +41,7 @@ func (rm resourceManager) cleanupObsoleteMonitoringFrontend(ctx context.Context,
 	return nil
 }
 
-func obsoleteMonitoringFrontendObjects(signal sharedSignal, state sharedState) []client.Object {
+func obsoleteFrontendObjects(signal sharedSignal, state sharedState) []client.Object {
 	info := *signal.Info
 	namespace := info.ResourceNamespace
 	keep := map[string]bool{}
@@ -42,7 +50,7 @@ func obsoleteMonitoringFrontendObjects(signal sharedSignal, state sharedState) [
 	}
 	// CR names are unrestricted: a legacy frontend can coincide with a
 	// backend workload. Those identities belong to backend reconciliation.
-	for _, backend := range monitoringBackendFrontendDependencies(signal) {
+	for _, backend := range backendFrontendDependencies(signal) {
 		keep[frontendObjectIdentity(backend)] = true
 	}
 	// Placement conflicts omit the desired Deployment but never authorize
@@ -52,7 +60,7 @@ func obsoleteMonitoringFrontendObjects(signal sharedSignal, state sharedState) [
 		keep[frontendObjectIdentity(newServiceAccount(info.Name, namespace))] = true
 	}
 	var obsolete []client.Object
-	for _, object := range monitoringFrontendCandidates(signal) {
+	for _, object := range frontendCandidates(signal) {
 		if !keep[frontendObjectIdentity(object)] {
 			obsolete = append(obsolete, object)
 		}
@@ -60,7 +68,7 @@ func obsoleteMonitoringFrontendObjects(signal sharedSignal, state sharedState) [
 	return obsolete
 }
 
-func monitoringFrontendCandidates(signal sharedSignal) []client.Object {
+func frontendCandidates(signal sharedSignal) []client.Object {
 	info := *signal.Info
 	namespace := info.ResourceNamespace
 	objects := []client.Object{
@@ -76,15 +84,42 @@ func monitoringFrontendCandidates(signal sharedSignal) []client.Object {
 	return append(objects, contributorRBACObjects(signal)...)
 }
 
-func monitoringBackendFrontendDependencies(signal sharedSignal) []client.Object {
-	namespace := signal.Info.ResourceNamespace
+// backendFrontendDependencies lists every backend identity that can collide with a
+// frontend object name, because CR names are unrestricted.
+func backendFrontendDependencies(signal sharedSignal) []client.Object {
+	info := *signal.Info
+	namespace := info.ResourceNamespace
+	objects := fixedBackendObjects(namespace)
+	if signal.Plugin.Spec.Type == uiv1alpha1.TypeMonitoring {
+		objects = append(objects, newHealthAnalyzerDeployment(namespace, signal.Plugin.Name+serviceAccountSuffix, info))
+	}
+	if pluginBackendFeatures(signal.Plugin, info).korrel8r {
+		objects = append(objects, korrel8rBackendObjects(namespace, info)...)
+	}
+	return objects
+}
+
+// fixedBackendObjects are backend names that no frontend may claim, regardless of
+// which CR requested them. Korrel8r is per-signal because it only exists while a
+// TroubleshootingPanel contributor enables it.
+func fixedBackendObjects(namespace string) []client.Object {
 	return []client.Object{
-		newHealthAnalyzerDeployment(namespace, signal.Plugin.Name+serviceAccountSuffix, *signal.Info),
 		newHealthAnalyzerService(namespace),
 		newHealthAnalyzerNetworkPolicy(namespace),
 		newComponentHealthConfig(namespace),
 		newServiceAccount("perses", namespace),
 	}
+}
+
+// korrel8rBackendObjects omits the workload when its configuration cannot be built,
+// so korrel8r never starts without its ConfigMap.
+func korrel8rBackendObjects(namespace string, info UIPluginInfo) []client.Object {
+	objects := []client.Object{newKorrel8rService(korrel8rName, namespace)}
+	config, err := newKorrel8rConfigMap(korrel8rName, namespace, info)
+	if err != nil || config == nil {
+		return objects
+	}
+	return append(objects, config, newKorrel8rDeployment(korrel8rName, namespace, info))
 }
 
 func frontendObjectIdentity(object client.Object) string {

@@ -50,7 +50,7 @@ func (rm resourceManager) completeSharedCutover(ctx context.Context, plan *share
 	if err != nil || !retired {
 		return false, err
 	}
-	return true, rm.cleanupObsoleteMonitoringFrontends(ctx, plan)
+	return true, rm.cleanupObsoleteFrontends(ctx, plan)
 }
 
 func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sharedPlan) map[string]error {

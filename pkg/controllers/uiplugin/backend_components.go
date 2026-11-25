@@ -51,16 +51,11 @@ func pluginBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, lo
 }
 
 func korrel8rComponentReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) []reconciler.Reconciler {
-	namespace := info.ResourceNamespace
-	components := []reconciler.Reconciler{reconciler.NewUpdater(newKorrel8rService(korrel8rName, namespace), plugin)}
-	config, err := newKorrel8rConfigMap(korrel8rName, namespace, info)
-	if err != nil || config == nil {
-		return components
+	components := make([]reconciler.Reconciler, 0, 3)
+	for _, object := range korrel8rBackendObjects(info.ResourceNamespace, info) {
+		components = append(components, reconciler.NewUpdater(object, plugin))
 	}
-	return append(components,
-		reconciler.NewUpdater(config, plugin),
-		reconciler.NewUpdater(newKorrel8rDeployment(korrel8rName, namespace, info), plugin),
-	)
+	return components
 }
 
 func healthAnalyzerComponentReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, enabled bool) []reconciler.Reconciler {

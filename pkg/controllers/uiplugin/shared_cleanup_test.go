@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	osv1 "github.com/openshift/api/console/v1"
+	operatorv1 "github.com/openshift/api/operator/v1"
 	"gotest.tools/v3/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -14,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -23,9 +26,14 @@ import (
 
 func seedObsoleteFrontend(t *testing.T, rm resourceManager, plan *sharedPlan) []client.Object {
 	t.Helper()
-	objects := obsoleteMonitoringFrontendObjects(plan.Signals[0], *plan.State)
+	return seedObsoleteSignalFrontend(t, rm, plan.Signals[0], *plan.State)
+}
+
+func seedObsoleteSignalFrontend(t *testing.T, rm resourceManager, signal sharedSignal, state sharedState) []client.Object {
+	t.Helper()
+	objects := obsoleteFrontendObjects(signal, state)
 	for _, object := range objects {
-		assert.NilError(t, controllerutil.SetControllerReference(plan.Signals[0].Plugin, object, rm.scheme))
+		assert.NilError(t, controllerutil.SetControllerReference(signal.Plugin, object, rm.scheme))
 		assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
 	}
 	return objects
@@ -150,14 +158,14 @@ func TestObsoleteFrontendObjectsProtectSharedIdentities(t *testing.T) {
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
 	plan.State.Placement = nil
-	assert.Equal(t, len(obsoleteMonitoringFrontendObjects(plan.Signals[0], *plan.State)), 0)
+	assert.Equal(t, len(obsoleteFrontendObjects(plan.Signals[0], *plan.State)), 0)
 	// A legacy-looking RBAC name remains desired after rebinding its subjects.
 	plugin.Name = "renamed"
 	info := getBasePluginInfo("operator", "renamed", "image")
 	info.RoleBinding = &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "renamed-binding", Namespace: "operator"}}
 	signal := sharedSignal{Plugin: plugin, Info: info}
 	plan.State.RBAC = []client.Object{info.RoleBinding.DeepCopy()}
-	objects := obsoleteMonitoringFrontendObjects(signal, *plan.State)
+	objects := obsoleteFrontendObjects(signal, *plan.State)
 	for _, object := range objects {
 		_, isBinding := object.(*rbacv1.RoleBinding)
 		assert.Assert(t, !isBinding)
@@ -165,4 +173,97 @@ func TestObsoleteFrontendObjectsProtectSharedIdentities(t *testing.T) {
 			assert.Equal(t, deployment.Name, "renamed")
 		}
 	}
+}
+
+func cleanupTestSignalPlugin(name string, pluginType uiv1alpha1.UIPluginType) *uiv1alpha1.UIPlugin {
+	plugin := placementPlugin(name, nil)
+	plugin.UID = types.UID(name + "-uid")
+	plugin.Spec.Type = pluginType
+	switch pluginType {
+	case uiv1alpha1.TypeDistributedTracing:
+		plugin.Spec.DistributedTracing = &uiv1alpha1.DistributedTracingConfig{Timeout: "60s"}
+	case uiv1alpha1.TypeTroubleshootingPanel:
+		plugin.Spec.TroubleshootingPanel = &uiv1alpha1.TroubleshootingPanelConfig{Timeout: "45s"}
+	}
+	return plugin
+}
+
+func enableSharedSignalForTest(t *testing.T, pluginType uiv1alpha1.UIPluginType) {
+	t.Helper()
+	original := compatibilityMatrix
+	compatibilityMatrix = slices.Clone(original)
+	t.Cleanup(func() { compatibilityMatrix = original })
+	for i := range compatibilityMatrix {
+		if compatibilityMatrix[i].PluginType == pluginType {
+			compatibilityMatrix[i].SharedDeployment = true
+		}
+	}
+}
+
+func consolePlugins(t *testing.T, rm resourceManager) []string {
+	t.Helper()
+	console := &operatorv1.Console{}
+	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "cluster"}, console))
+	return console.Spec.Plugins
+}
+
+func TestSharedCleanupMigratesLegacyRegistrationPerSignal(t *testing.T) {
+	for _, tc := range []struct {
+		pluginType  uiv1alpha1.UIPluginType
+		imageKey    string
+		consoleName string
+	}{
+		{uiv1alpha1.TypeDistributedTracing, "ui-distributed-tracing", "distributed-tracing-console-plugin"},
+		{uiv1alpha1.TypeTroubleshootingPanel, "ui-troubleshooting-panel", "troubleshooting-panel-console-plugin"},
+	} {
+		t.Run(string(tc.pluginType), func(t *testing.T) {
+			enableSharedSignalForTest(t, tc.pluginType)
+			plugin := cleanupTestSignalPlugin("custom", tc.pluginType)
+			rm := sharedReconcileTestManager(t, plugin)
+			rm.pluginConf.Images[tc.imageKey] = "legacy-image"
+			rm.pluginConf.Images["korrel8r"] = "korrel8r-image"
+			plan, err := rm.planSharedReconciliation(t.Context())
+			assert.NilError(t, err)
+			assert.Assert(t, plan.State != nil)
+			signal := plan.Signals[0]
+			assert.Equal(t, signal.Info.ConsoleName, tc.consoleName)
+			for _, kept := range backendFrontendDependencies(signal) {
+				for _, obsolete := range obsoleteFrontendObjects(signal, *plan.State) {
+					assert.Assert(t, frontendObjectIdentity(kept) != frontendObjectIdentity(obsolete), "%T %s", kept, kept.GetName())
+				}
+			}
+			obsolete := seedObsoleteSignalFrontend(t, rm, signal, *plan.State)
+			assert.Assert(t, len(obsolete) > 0)
+			assert.NilError(t, rm.registerPluginWithConsole(t.Context(), signal.Info))
+
+			ready, err := reconcileTestPlan(t, rm)
+			assert.NilError(t, err)
+			assert.Assert(t, !ready)
+			// The legacy frontend keeps serving until the shared rollout is available.
+			for _, object := range obsolete {
+				assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object))
+			}
+			assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin", tc.consoleName})
+
+			markSharedAvailable(t, rm)
+			ready, err = reconcileTestPlan(t, rm)
+			assert.NilError(t, err)
+			assert.Assert(t, ready)
+			for _, object := range obsolete {
+				assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)), "%T %s", object, object.GetName())
+			}
+			assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin", "monitoring-console-plugin"})
+			for _, desired := range sharedFrontendObjects(*plan.State) {
+				assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(desired), desired))
+			}
+		})
+	}
+}
+
+func TestSharedTeardownConsoleNamesCoverContributorRegistrations(t *testing.T) {
+	plan := &sharedPlan{Signals: []sharedSignal{
+		{Plugin: cleanupTestSignalPlugin("monitoring", uiv1alpha1.TypeMonitoring), Info: getBasePluginInfo("operator", "monitoring", "image")},
+		{Plugin: cleanupTestSignalPlugin("logging", uiv1alpha1.TypeLogging), Info: &UIPluginInfo{ConsoleName: ConsoleNameForType(uiv1alpha1.TypeLogging)}},
+	}}
+	assert.DeepEqual(t, sharedTeardownConsoleNames(plan, "operator"), []string{"logging-view-plugin", "monitoring-console-plugin"})
 }

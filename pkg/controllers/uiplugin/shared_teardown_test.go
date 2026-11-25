@@ -91,7 +91,7 @@ func TestDisabledLegacyFrontendTeardown(t *testing.T) {
 	rm := sharedReconcileTestManager(t, plugin)
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
-	legacy := monitoringFrontendCandidates(plan.Signals[0])
+	legacy := frontendCandidates(plan.Signals[0])
 	for _, object := range legacy {
 		assert.NilError(t, controllerutil.SetControllerReference(plugin, object, rm.scheme))
 		assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
@@ -254,7 +254,7 @@ func TestSharedTeardownPreservesBackendIdentities(t *testing.T) {
 	plugin := reconcileTestMonitoring("custom")
 	rm := sharedReconcileTestManager(t, plugin)
 	plan := installSharedFrontend(t, rm)
-	objects := monitoringBackendFrontendDependencies(plan.Signals[0])
+	objects := backendFrontendDependencies(plan.Signals[0])
 	for _, object := range objects {
 		assert.NilError(t, controllerutil.SetControllerReference(plugin, object, rm.scheme))
 		assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
@@ -278,4 +278,43 @@ func TestSharedTeardownGarbageCollectableCoOwners(t *testing.T) {
 	_, err := reconcileTestPlan(t, rm)
 	assert.NilError(t, err)
 	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)))
+}
+
+func TestSharedFrontendOwnershipAcrossSignals(t *testing.T) {
+	enableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
+	monitoring := reconcileTestMonitoring("monitoring")
+	tracing := cleanupTestSignalPlugin("custom-tracing", uiv1alpha1.TypeDistributedTracing)
+	rm := sharedReconcileTestManager(t, monitoring, tracing)
+	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
+	installed := installSharedFrontend(t, rm)
+
+	deployment, err := rm.getSharedDeployment(t.Context())
+	assert.NilError(t, err)
+	assert.Equal(t, len(deployment.OwnerReferences), 2)
+	assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin", "monitoring-console-plugin"})
+
+	// One contributor leaving keeps the shared frontend serving the others.
+	assert.NilError(t, rm.k8sClient.Delete(t.Context(), tracing))
+	ready, err := reconcileTestPlan(t, rm)
+	assert.NilError(t, err)
+	// Dropping its feature flags changes the Deployment, so publication waits.
+	assert.Assert(t, !ready)
+	markSharedAvailable(t, rm)
+	ready, err = reconcileTestPlan(t, rm)
+	assert.NilError(t, err)
+	assert.Assert(t, ready)
+	deployment, err = rm.getSharedDeployment(t.Context())
+	assert.NilError(t, err)
+	assert.Equal(t, len(deployment.OwnerReferences), 1)
+	assert.Equal(t, deployment.OwnerReferences[0].UID, monitoring.UID)
+	assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin", "monitoring-console-plugin"})
+
+	// The last contributor leaving withdraws the frontend and its registration.
+	assert.NilError(t, rm.k8sClient.Delete(t.Context(), monitoring))
+	_, err = reconcileTestPlan(t, rm)
+	assert.NilError(t, err)
+	for _, object := range sharedFrontendObjects(*installed.State) {
+		assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)), "%T %s", object, object.GetName())
+	}
+	assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin"})
 }
